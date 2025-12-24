@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Theo Dõi Phân Phát - Cloud Sync</title>
+    
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #F8FAFC; color: #0F172A; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 3px; }
+        .check-anim { animation: bounce 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        @keyframes bounce { 0% { transform: scale(1); } 50% { transform: scale(1.15); } 100% { transform: scale(1); } }
+        .loading-spin { animation: spin 1s linear infinite; }
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        // CẤU HÌNH URL
+        const SHEET_API_URL = "https://script.google.com/macros/s/AKfycby69F96H0htariWngsXFMtYPN0PX8GMSoa05ScO6mcGMcuMX2aF-vfmJ4UdMsJjcRIY/exec";
+
+        const Icon = ({ name, size = 20, className = "", weight="regular" }) => {
+            return <i className={`ph-${weight} ph-${name} ${className}`} style={{ fontSize: size + 'px' }}></i>;
+        };
+
+        const App = () => {
+            const [items, setItems] = useState([]);
+            const [loading, setLoading] = useState(false);
+            const [syncing, setSyncing] = useState(false);
+            const [filter, setFilter] = useState('all');
+            const [search, setSearch] = useState('');
+            const [scriptError, setScriptError] = useState(false);
+            
+            useEffect(() => {
+                fetchCloudData();
+            }, []);
+
+            const fetchCloudData = async () => {
+                setLoading(true);
+                try {
+                    const res = await fetch(SHEET_API_URL);
+                    const data = await res.json();
+                    if (Array.isArray(data)) {
+                        setItems(data);
+                        // Kiểm tra sơ bộ xem dữ liệu có đúng cấu trúc mới không
+                        if (data.length > 0 && !isNaN(data[0].name) && String(data[0].name).length < 5) {
+                            setScriptError(true);
+                        } else {
+                            setScriptError(false);
+                        }
+                    } else {
+                        alert("Dữ liệu không đúng định dạng.");
+                    }
+                } catch (err) {
+                    console.error(err);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const syncUpdate = async (payload) => {
+                setSyncing(true);
+                try {
+                    await fetch(SHEET_API_URL, {
+                        method: 'POST',
+                        mode: 'no-cors', 
+                        headers: { 'Content-Type': 'text/plain' },
+                        body: JSON.stringify(payload)
+                    });
+                } catch (err) { console.error(err); } 
+                finally { setSyncing(false); }
+            };
+
+            const toggleStatus = (id) => {
+                const targetItem = items.find(i => i.id === id);
+                if (!targetItem) return;
+                const newStatus = !targetItem.received;
+                const newDate = newStatus ? new Date().toISOString() : null;
+                setItems(prev => prev.map(item => item.id === id ? { ...item, received: newStatus, date: newDate } : item));
+                syncUpdate({ action: 'toggle', id: id, received: newStatus, date: newDate });
+            };
+
+            const updateNote = (id, newNote) => {
+                setItems(prev => prev.map(item => item.id === id ? { ...item, note: newNote } : item));
+            };
+
+            const saveNote = (id, newNote) => {
+                syncUpdate({ action: 'note', id: id, note: newNote });
+            };
+
+            // HÀM XỬ LÝ CHỈ LẤY NĂM SINH
+            const formatYearOnly = (dob) => {
+                if (!dob) return "";
+                const str = String(dob);
+
+                // Trường hợp 1: Dữ liệu ISO từ Google Sheet (VD: 1981-12-25T...)
+                if (str.includes('T')) {
+                    return new Date(str).getFullYear();
+                }
+
+                // Trường hợp 2: Dữ liệu dạng text (VD: 25/12/1981 hoặc 12/25/1981)
+                if (str.includes('/')) {
+                    const parts = str.split('/');
+                    // Lấy phần tử cuối cùng, thường là năm
+                    return parts[parts.length - 1];
+                }
+
+                // Trường hợp 3: Dữ liệu dạng text khác hoặc chỉ có năm -> Lấy 4 ký tự cuối
+                return str.trim().slice(-4);
+            };
+
+            const stats = useMemo(() => {
+                const total = items.length;
+                const received = items.filter(i => i.received).length;
+                const pending = total - received;
+                const percentage = total === 0 ? 0 : Math.round((received / total) * 100);
+                return { total, received, pending, percentage };
+            }, [items]);
+
+            const filteredItems = items.filter(item => {
+                const nameStr = String(item.name || "").toLowerCase();
+                const noteStr = String(item.note || "").toLowerCase();
+                const phoneStr = String(item.phone || "").toLowerCase();
+                const searchStr = search.toLowerCase();
+                const matchesSearch = nameStr.includes(searchStr) || noteStr.includes(searchStr) || phoneStr.includes(searchStr);
+                const matchesFilter = filter === 'all' ? true : filter === 'received' ? item.received : !item.received;
+                return matchesSearch && matchesFilter;
+            });
+
+            return (
+                <div className="min-h-screen bg-slate-50 text-slate-800 pb-20">
+                    {/* HEADER */}
+                    <div className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+                        <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <div className="w-8 h-8 rounded-md flex items-center justify-center text-white bg-green-600">
+                                    <Icon name="cloud-check" weight="bold" />
+                                </div>
+                                <div>
+                                    <h1 className="text-sm font-bold text-slate-800 leading-tight">CHECKLIST</h1>
+                                    <div className="text-[10px] font-medium text-slate-500">
+                                        {syncing ? <span className="text-orange-500">Đang lưu...</span> : <span className="text-green-600">● Online</span>}
+                                    </div>
+                                </div>
+                            </div>
+                            <button onClick={fetchCloudData} className="text-slate-500 hover:bg-slate-100 p-2 rounded-md transition-colors">
+                                <Icon name="arrows-clockwise" size={24} className={loading ? "loading-spin" : ""} />
+                            </button>
+                        </div>
+                        <div className="h-1 w-full bg-slate-100">
+                            <div className="h-full bg-green-500 transition-all duration-500" style={{width: `${stats.percentage}%`}}></div>
+                        </div>
+                    </div>
+
+                    <div className="max-w-3xl mx-auto px-4 py-6">
+                        
+                        {/* WARNING IF SCRIPT OUTDATED */}
+                        {scriptError && (
+                            <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-3">
+                                <Icon name="warning" className="text-red-500 mt-1" size={24} weight="fill" />
+                                <div>
+                                    <h3 className="font-bold text-red-700 text-sm">Cảnh báo cấu trúc dữ liệu</h3>
+                                    <p className="text-xs text-red-600 mt-1">
+                                        Tên hiển thị đang là số. Vui lòng vào <strong>Quản lý bản triển khai</strong> -> Chọn <strong>Phiên bản mới</strong> -> <strong>Triển khai</strong> để cập nhật Code trong Sheet.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* STATS */}
+                        <div className="grid grid-cols-3 gap-3 mb-6">
+                            <div className="bg-white p-3 rounded-lg border border-slate-200 text-center">
+                                <div className="text-[10px] font-bold text-slate-400 uppercase">Tổng</div>
+                                <div className="text-xl font-bold text-slate-900">{stats.total}</div>
+                            </div>
+                            <div className="bg-green-50 p-3 rounded-lg border border-green-100 text-center">
+                                <div className="text-[10px] font-bold text-green-600 uppercase">Đã xong</div>
+                                <div className="text-xl font-bold text-green-700">{stats.received}</div>
+                            </div>
+                            <div className="bg-orange-50 p-3 rounded-lg border border-orange-100 text-center">
+                                <div className="text-[10px] font-bold text-orange-600 uppercase">Còn lại</div>
+                                <div className="text-xl font-bold text-orange-700">{stats.pending}</div>
+                            </div>
+                        </div>
+
+                        {/* SEARCH */}
+                        <div className="flex gap-2 mb-4">
+                            <div className="relative flex-grow">
+                                <Icon name="magnifying-glass" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm tên, SĐT..." className="w-full pl-9 pr-4 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:border-green-500 outline-none" />
+                            </div>
+                            <div className="flex bg-slate-100 p-1 rounded-lg shrink-0">
+                                {['all', 'pending'].map(f => (
+                                    <button key={f} onClick={() => setFilter(f)} className={`px-3 py-1 text-xs font-semibold rounded ${filter===f?'bg-white shadow text-slate-800':'text-slate-500'}`}>
+                                        {f === 'all' ? 'Tất cả' : 'Chưa'}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* LIST */}
+                        {loading ? (
+                            <div className="py-12 text-center text-slate-400"><Icon name="spinner" className="loading-spin" size={32} /></div>
+                        ) : (
+                            <div className="space-y-3">
+                                {filteredItems.map(item => (
+                                    <div key={item.id} className={`flex gap-3 p-3 bg-white border rounded-lg transition-all ${item.received ? 'border-green-200 bg-green-50/20' : 'border-slate-200'}`}>
+                                        <button onClick={() => toggleStatus(item.id)} className={`mt-1 shrink-0 w-6 h-6 rounded flex items-center justify-center border transition-all ${item.received ? 'bg-green-500 border-green-500 text-white' : 'bg-white border-slate-300'}`}>
+                                            {item.received && <Icon name="check" weight="bold" size={14}/>}
+                                        </button>
+                                        
+                                        <div className="flex-grow min-w-0">
+                                            <div className="flex flex-col">
+                                                <span className={`font-bold text-base ${item.received ? 'text-slate-500' : 'text-slate-900'}`}>
+                                                    {item.name}
+                                                </span>
+                                                <div className="flex flex-wrap gap-2 mt-1">
+                                                    {item.dob && (
+                                                        <span className="inline-flex items-center gap-1 text-xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                                            {formatYearOnly(item.dob)}
+                                                        </span>
+                                                    )}
+                                                    {item.phone && (
+                                                        <span className="inline-flex items-center gap-1 text-xs text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                                                            {"0"+item.phone}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <input 
+                                                type="text" 
+                                                value={item.note || ''}
+                                                onChange={(e) => updateNote(item.id, e.target.value)}
+                                                onBlur={(e) => saveNote(item.id, e.target.value)}
+                                                placeholder="Ghi chú..."
+                                                className="w-full bg-transparent text-xs text-slate-500 outline-none border-b border-transparent focus:border-slate-300 pb-1 mt-2 placeholder-slate-300"
+                                            />
+                                            
+                                            {item.received && item.date && (
+                                                <div className="text-[10px] text-green-600 mt-1 flex items-center gap-1">
+                                                    <Icon name="clock" size={10} weight="fill" />
+                                                    {new Date(item.date).toLocaleString('vi-VN')}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
